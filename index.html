@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kafka Microservices Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .terminal-stream {
+            font-family: 'Courier New', Courier, monospace;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen text-gray-800 font-sans">
+    <div class="container mx-auto px-4 py-8 max-w-5xl">
+        <header class="mb-10 text-center">
+            <h1 class="text-4xl font-bold text-gray-900 mb-2">Microservices Dashboard</h1>
+            <p class="text-gray-600">Track Order Creation and Kafka Events in Real-Time</p>
+        </header>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+            <!-- Order Placement Form -->
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-2xl font-semibold mb-6 border-b pb-2">Place New Order</h2>
+                <form id="orderForm" class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1" for="productSku">Product SKU</label>
+                        <input type="text" id="productSku" name="productSku" required class="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="e.g. LAPTOP-123">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1" for="price">Price ($)</label>
+                        <input type="number" step="0.01" id="price" name="price" required class="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="999.99">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1" for="quantity">Quantity</label>
+                        <input type="number" id="quantity" name="quantity" required min="1" class="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="1">
+                    </div>
+                    <button type="submit" class="w-full bg-blue-600 text-white font-semibold py-2 px-4 rounded-md hover:bg-blue-700 transition duration-200" id="submitBtn">
+                        Submit Order
+                    </button>
+                </form>
+                <div id="formStatus" class="mt-4 text-sm hidden"></div>
+            </div>
+
+            <!-- Event Visualizer Log -->
+            <div class="bg-gray-900 rounded-lg shadow-md p-6 flex flex-col h-[500px]">
+                <h2 class="text-2xl font-semibold mb-4 text-white border-b border-gray-700 pb-2 flex justify-between items-center">
+                    <span>Event Visualizer Log</span>
+                    <span class="flex items-center text-sm font-normal text-green-400">
+                        <span class="animate-pulse h-2 w-2 bg-green-500 rounded-full mr-2 inline-block"></span>
+                        SSE Connected
+                    </span>
+                </h2>
+                <div id="eventLog" class="terminal-stream text-sm text-green-400 overflow-y-auto flex-grow space-y-2 pr-2">
+                    <div class="text-gray-500 italic">> Waiting for events...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Assuming order-service runs on localhost:8080. Update if your port is different.
+        const API_BASE_URL = 'http://localhost:8081/api/orders';
+        const form = document.getElementById('orderForm');
+        const submitBtn = document.getElementById('submitBtn');
+        const formStatus = document.getElementById('formStatus');
+        const eventLog = document.getElementById('eventLog');
+        
+        function addLogEntry(message, type = 'info') {
+            const emptyState = document.querySelector('.italic');
+            if (emptyState) emptyState.remove();
+
+            const entry = document.createElement('div');
+            const timestamp = new Date().toLocaleTimeString();
+            
+            let colorClass = 'text-green-400';
+            let prefix = '[INFO]';
+            
+            if (type === 'error') {
+                colorClass = 'text-red-400';
+                prefix = '[ERROR]';
+            } else if (type === 'event') {
+                colorClass = 'text-blue-300';
+                prefix = '[KAFKA EVENT]';
+            }
+
+            entry.className = `${colorClass} border-b border-gray-800 pb-1`;
+            entry.innerHTML = `<span class="text-gray-500">${timestamp}</span> <span class="font-bold">${prefix}</span> ${message}`;
+            
+            eventLog.appendChild(entry);
+            eventLog.scrollTop = eventLog.scrollHeight;
+        }
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const productSku = document.getElementById('productSku').value;
+            const price = parseFloat(document.getElementById('price').value);
+            const quantity = parseInt(document.getElementById('quantity').value, 10);
+            
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Submitting...';
+            
+            try {
+                addLogEntry(`Placing order for SKU: ${productSku}, QTY: ${quantity}...`, 'info');
+                
+                const response = await fetch(API_BASE_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ productSku, price, quantity })
+                });
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    formStatus.textContent = 'Order submitted successfully!';
+                    formStatus.className = 'mt-4 text-sm text-green-600 block';
+                    form.reset();
+                    addLogEntry(`Order created in DB. Order Number: ${data.orderNumber}`, 'info');
+                } else {
+                    throw new Error(`Failed to create order. Status: ${response.status}`);
+                }
+            } catch (error) {
+                formStatus.textContent = 'Error submitting order.';
+                formStatus.className = 'mt-4 text-sm text-red-600 block';
+                addLogEntry(error.message, 'error');
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Submit Order';
+                
+                setTimeout(() => {
+                    formStatus.classList.add('hidden');
+                }, 3000);
+            }
+        });
+
+        function connectSSE() {
+            const eventSource = new EventSource(`${API_BASE_URL}/stream`);
+            
+            eventSource.addEventListener('OrderCreated', (event) => {
+                const data = JSON.parse(event.data);
+                addLogEntry(`Broadcasted to 'order-events' Topic:<br>&nbsp;&nbsp;{ orderNumber: '${data.orderNumber}', productSku: '${data.productSku}', quantity: ${data.quantity} }`, 'event');
+            });
+
+            eventSource.onopen = () => {
+                console.log("SSE Connection opened.");
+            };
+
+            eventSource.onerror = (error) => {
+                console.error("SSE Connection Error:", error);
+                eventSource.close();
+                // Attempt to reconnect after 5 seconds
+                setTimeout(connectSSE, 5000);
+            };
+        }
+
+        connectSSE();
+    </script>
+</body>
+</html>
