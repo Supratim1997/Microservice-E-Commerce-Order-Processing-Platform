@@ -1,0 +1,6 @@
+# Maven build output directories
+**/target/
+
+# ODF files
+*.odf
+*.pdf
